@@ -1,0 +1,21 @@
+
+{
+  "name": "baipiao",
+  "version": "1.0.0",
+  "description": "白嫖 - Free DeepSeek web API via browser automation",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "start": "bun run src/index.ts",
+    "build": "bun build src/index.ts --outdir dist"
+  },
+  "dependencies": {
+    "hono": "^4.6.3",
+    "puppeteer": "^23.6.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.5",
+    "typescript": "^5.6.3"
+  }
+}
