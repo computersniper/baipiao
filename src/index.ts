@@ -1,4 +1,3 @@
-import 'dotenv/config';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { DeepSeekClient } from './DeepSeekClient';
@@ -124,65 +123,6 @@ app.post('/v1/chat/completions', async (c) => {
     });
   } catch (error) {
     console.error('Completion error:', error);
-    return c.json({
-      error: { message: error instanceof Error ? error.message : String(error) },
-    }, 500);
-  }
-});
-
-// Anthropic-compatible /v1/messages endpoint for Claude Code CLI
-// Format: https://docs.anthropic.com/claude/reference/messages_post
-app.post('/v1/messages', async (c) => {
-  try {
-    if (!client.isConnected()) {
-      console.log('Connecting to Chrome...');
-      await client.connect();
-    }
-
-    const body = await c.req.json();
-    // Extract last message from Anthropic format
-    let message = '';
-    if (Array.isArray(body.messages) && body.messages.length > 0) {
-      const lastMessage = body.messages[body.messages.length - 1];
-      if (Array.isArray(lastMessage.content)) {
-        // Multimodal format, extract text blocks
-        message = lastMessage.content
-          .filter((block: any) => block.type === 'text')
-          .map((block: any) => block.text)
-          .join('\n');
-      } else {
-        message = typeof lastMessage.content === 'string' ? lastMessage.content : '';
-      }
-    }
-
-    if (!message || message.trim().length === 0) {
-      return c.json({
-        error: { message: 'No valid message found in request' },
-      }, 400);
-    }
-
-    const result = await client.chat(message);
-
-    // Return in Anthropic-compatible format
-    return c.json({
-      id: `baipiao-${Date.now()}`,
-      type: 'message',
-      role: 'assistant',
-      content: [
-        {
-          type: 'text',
-          text: result.text,
-        },
-      ],
-      model: body.model || 'deepseek-chat',
-      stop_reason: 'end_turn',
-      usage: {
-        input_tokens: 0,
-        output_tokens: 0,
-      },
-    });
-  } catch (error) {
-    console.error('Messages error:', error);
     return c.json({
       error: { message: error instanceof Error ? error.message : String(error) },
     }, 500);

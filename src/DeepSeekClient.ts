@@ -1,5 +1,6 @@
 import CDP from 'chrome-remote-interface';
 import type { Client } from 'chrome-remote-interface';
+import type {  } from 'chrome-remote-interface';
 import type { Config } from './types';
 
 export class DeepSeekClient {
@@ -14,14 +15,17 @@ export class DeepSeekClient {
 
   async connect(): Promise<void> {
     try {
+      // Connect to Chrome DevTools
       this.client = await CDP({ port: this.config.chromeDebugPort });
       console.log('Connected to Chrome DevTools successfully');
 
+      // Get the first target that matches DeepSeek URL
       const { browserContextId } = this.client;
       const targets = await this.client.Target.getTargets();
       let target = targets.targetInfos.find(t => t.url.startsWith(this.config.deepseekUrl));
 
       if (!target) {
+        // If no DeepSeek target found, use the first available
         target = targets.targetInfos[0];
       }
 
@@ -33,6 +37,7 @@ export class DeepSeekClient {
       await this.client.Target.activateTarget({ targetId: this.targetId });
       await this.client.Target.attachToTarget({ targetId: this.targetId, flatten: true });
 
+      // Enable DOM and runtime
       await this.client.DOM.enable();
       await this.client.Runtime.enable();
       await this.client.Input.dispatchKeyEvent({ type: 'char' });
@@ -41,15 +46,12 @@ export class DeepSeekClient {
     } catch (error) {
       const errorMessage = error instanceof Error ? (error.stack || error.message) : String(error);
       throw new Error(
-        `Failed to connect to Chrome. Please make sure you started Chrome with remote debugging enabled:
-
-Windows: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=${this.config.chromeDebugPort}
-macOS: open -a "Google Chrome" --args --remote-debugging-port=${this.config.chromeDebugPort}
-Linux: google-chrome --remote-debugging-port=${this.config.chromeDebugPort}
-
-Then navigate to ${this.config.deepseekUrl} and log in manually.
-
-Error: ${errorMessage}`
+        `Failed to connect to Chrome. Please make sure you started Chrome with remote debugging enabled:\n\n` +
+        `Windows: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=${this.config.chromeDebugPort}\n` +
+        `macOS: open -a "Google Chrome" --args --remote-debugging-port=${this.config.chromeDebugPort}\n` +
+        `Linux: google-chrome --remote-debugging-port=${this.config.chromeDebugPort}\n\n` +
+        `Then navigate to ${this.config.deepseekUrl} and log in manually.\n\n` +
+        `Error: ${errorMessage}`
       );
     }
   }
@@ -57,6 +59,7 @@ Error: ${errorMessage}`
   async createNewChat(): Promise<void> {
     if (!this.client) throw new Error('Not connected');
 
+    // Use Ctrl+J shortcut for new chat
     await this.sendKeyboardShortcut();
     await new Promise(resolve => setTimeout(resolve, 1000));
     this.messageCount = 0;
@@ -90,9 +93,11 @@ Error: ${errorMessage}`
       await this.createNewChat();
     }
 
+    // Wait for page to be ready
     await new Promise(resolve => setTimeout(resolve, 1000));
 
-    let inputSelector = `(() => {
+    // Find the input element
+    const inputSelector = `(() => {
       const selectors = [
         '#chat-input div[contenteditable="true"]',
         'div[contenteditable="true"]',
@@ -120,7 +125,7 @@ Error: ${errorMessage}`
     if (result.found) {
       inputX = result.x;
       inputY = result.y;
-      console.log('Found input at (', inputX, ',', inputY, '), clicking...');
+      // Click the input
       await this.client.Input.dispatchMouseEvent({
         type: 'mousePressed',
         x: inputX,
@@ -137,208 +142,125 @@ Error: ${errorMessage}`
       });
       await new Promise(resolve => setTimeout(resolve, 300));
     } else {
+      // Click bottom area if no input found
       const viewport = await this.getViewport();
       const y = viewport.height - 100;
-      console.log('Input not found, clicking bottom at (200,', y, ')');
       await this.client.Input.dispatchMouseEvent({
         type: 'mousePressed',
         x: 200,
-        y: y,
+        y,
         button: 'left',
         clickCount: 1,
       });
       await this.client.Input.dispatchMouseEvent({
         type: 'mouseReleased',
         x: 200,
-        y: y,
+        y,
         button: 'left',
         clickCount: 1,
       });
       await new Promise(resolve => setTimeout(resolve, 300));
     }
 
-    await new Promise(resolve => setTimeout(resolve, 200));
+    // Select all existing text and delete
+    await this.client.Input.dispatchKeyEvent({
+      type: 'rawKeyDown',
+      key: 'Control',
+      code: 'ControlLeft',
+    });
+    await this.client.Input.dispatchKeyEvent({
+      type: 'char',
+      text: 'a',
+    });
+    await this.client.Input.dispatchKeyEvent({
+      type: 'keyUp',
+      key: 'Control',
+      code: 'ControlLeft',
+    });
+    await this.client.Input.dispatchKeyEvent({
+      type: 'rawKeyDown',
+      key: 'Backspace',
+      code: 'Backspace',
+    });
+    await this.client.Input.dispatchKeyEvent({
+      type: 'keyUp',
+      key: 'Backspace',
+      code: 'Backspace',
+    });
+    await new Promise(resolve => setTimeout(resolve, 500));
 
-    // Use Base64 encoding to avoid any encoding issues
-    const messageBase64 = Buffer.from(message).toString('base64');
-    let setInputJs = `(() => {
-      const selectors = [
-        '[data-testid="chat-input"] div[contenteditable="true"]',
-        '#chat-input div[contenteditable="true"]',
-        'div[contenteditable="true"]',
-        'textarea[placeholder*="DeepSeek"]',
-        'textarea[placeholder*="发送消息"]',
-        'textarea[placeholder*="问点什么"]',
-        'textarea',
-        '[placeholder*="问点什么"]',
-        '.chat-input textarea',
-        '.ProseMirror',
-        '.ds-input',
-        '[role="textbox"]'
-      ];
-      let inputEl = null;
-      for (const selector of selectors) {
-        const el = document.querySelector(selector);
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            inputEl = el;
-            break;
-          }
-        }
+    // Type the message
+    const lines = message.split('\n');
+    for (const line of lines) {
+      for (const char of line) {
+        await this.client.Input.dispatchKeyEvent({
+          type: 'char',
+          text: char,
+        });
+        await new Promise(resolve => setTimeout(resolve, 20));
       }
-      if (!inputEl) return { found: false };
-
-      inputEl.focus();
-
-      // Decode message from base64 - avoids any encoding issues
-      const message = atob('${messageBase64}');
-
-      if ('value' in inputEl) {
-        inputEl.value = message;
-      } else if ('innerHTML' in inputEl) {
-        inputEl.innerHTML = '';
-        const textNode = document.createTextNode(message);
-        inputEl.appendChild(textNode);
+      if (lines.length > 1) {
+        await this.client.Input.dispatchKeyEvent({
+          type: 'rawKeyDown',
+          key: 'Enter',
+          code: 'Enter',
+        });
+        await this.client.Input.dispatchKeyEvent({
+          type: 'keyUp',
+          key: 'Enter',
+          code: 'Enter',
+        });
       }
-      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-      inputEl.dispatchEvent(new Event('compositionend', { bubbles: true }));
-      return { found: true };
-    })();`;
-
-    const setInputResult = await this.evaluate<{found: boolean}>(setInputJs);
-    console.log('Input set result: found=', setInputResult.found);
-
-    if (!setInputResult.found) {
-      throw new Error('Could not find chat input element on the page');
     }
+    await new Promise(resolve => setTimeout(resolve, 500));
 
-    await new Promise(resolve => setTimeout(resolve, 800));
-
-    let sendButtonFound = `(() => {
-      // First try: find button near the input box
-      const inputSelectors = [
-        '[data-testid="chat-input"]',
-        '#chat-input',
-        '.chat-input',
-        '.ds-input',
-      ];
-
-      let inputContainer = null;
-      for (const selector of inputSelectors) {
-        const el = document.querySelector(selector);
-        if (el) {
-          inputContainer = el;
-          break;
-        }
-      }
-
-      if (inputContainer) {
-        // Look for send button inside or near the input container
-        const nearbyButtons = inputContainer.querySelectorAll('button');
-        for (const btn of Array.from(nearbyButtons)) {
-          if (btn.querySelector('svg')) {
-            const rect = btn.getBoundingClientRect();
-            if (rect.width > 10 && rect.height > 10) {
-              return { found: true, x: rect.left + rect.width/2, y: rect.top + rect.height/2 };
-            }
-          }
-        }
-        // Look in parent container
-        let parent = inputContainer.parentElement;
-        while (parent) {
-          const buttons = parent.querySelectorAll('button');
-          for (const btn of Array.from(buttons)) {
-            if (btn.querySelector('svg')) {
-              const rect = btn.getBoundingClientRect();
-              if (rect.width > 10 && rect.height > 10) {
-                return { found: true, x: rect.left + rect.width/2, y: rect.top + rect.height/2 };
-              }
-            }
-          }
-          parent = parent.parentElement;
-        }
-      }
-
-      // Fallback: search all buttons, pick bottom-right most
-      const allButtons = Array.from(document.querySelectorAll('button'));
-      const svgButtons = allButtons.filter(btn => {
-        const svg = btn.querySelector('svg');
-        return !!svg;
-      });
-
-      if (svgButtons.length === 0) return { found: false };
-
-      // Sort by: primarily bottom (higher is better = lower on screen),
-      // secondarily right (higher is better = more to the right)
-      svgButtons.sort((a, b) => {
-        const aRect = a.getBoundingClientRect();
-        const bRect = b.getBoundingClientRect();
-        if (aRect.bottom !== bRect.bottom) {
-          return bRect.bottom - aRect.bottom;
-        }
-        return bRect.right - aRect.right;
-      });
-
-      const bestBtn = svgButtons[0];
-      const rect = bestBtn.getBoundingClientRect();
+    // Click send button
+    const sendButtonFound = await this.evaluate(`(() => {
+      const buttons = Array.from(document.querySelectorAll('button:not(:disabled)'));
+      const btn = buttons.find(btn => btn.querySelector('svg') && btn.getBoundingClientRect().width > 30);
+      if (!btn) return { found: false };
+      const rect = btn.getBoundingClientRect();
       return { found: true, x: rect.left + rect.width/2, y: rect.top + rect.height/2 };
-    })();`;
+    })();`);
 
-    const sendResult = await this.evaluate(sendButtonFound);
-    console.log('Send button found:', sendResult.found);
-
-    if (sendResult.found) {
-      const { x, y } = sendResult;
-      console.log('Clicking send button at (', x, ',', y, ')');
+    if (sendButtonFound.found) {
+      const { x, y } = sendButtonFound;
       await this.client.Input.dispatchMouseEvent({
         type: 'mousePressed',
-        x: x,
-        y: y,
+        x,
+        y,
         button: 'left',
         clickCount: 1,
       });
       await this.client.Input.dispatchMouseEvent({
         type: 'mouseReleased',
-        x: x,
-        y: y,
+        x,
+        y,
         button: 'left',
         clickCount: 1,
       });
-      await new Promise(resolve => setTimeout(resolve, 500));
+    } else {
+      // Press Enter if no button found
+      await this.client.Input.dispatchKeyEvent({
+        type: 'rawKeyDown',
+        key: 'Enter',
+        code: 'Enter',
+      });
+      await this.client.Input.dispatchKeyEvent({
+        type: 'keyUp',
+        key: 'Enter',
+        code: 'Enter',
+      });
     }
-
-    // Always press Enter to ensure message is sent
-    console.log('Pressing Enter to confirm send');
-    await this.client.Input.dispatchKeyEvent({
-      type: 'rawKeyDown',
-      key: 'Enter',
-      code: 'Enter',
-      windowsVirtualKeyCode: 13,
-      nativeVirtualKeyCode: 13,
-    });
-    await this.client.Input.dispatchKeyEvent({
-      type: 'char',
-      text: '\r\n',
-    });
-    await this.client.Input.dispatchKeyEvent({
-      type: 'keyUp',
-      key: 'Enter',
-      code: 'Enter',
-      windowsVirtualKeyCode: 13,
-      nativeVirtualKeyCode: 13,
-    });
-    await new Promise(resolve => setTimeout(resolve, 500));
 
     console.log('Message sent, waiting for response...');
 
+    // Wait for generation to complete
     await this.waitForCompletion();
 
+    // Extract the response
     const responseText = await this.extractLatestResponse();
     this.messageCount++;
-
-    console.log('Got response:', responseText.length, 'characters');
 
     return {
       text: responseText,
@@ -347,7 +269,10 @@ Error: ${errorMessage}`
   }
 
   private async getViewport(): Promise<{ width: number; height: number }> {
-    const result = await this.evaluate('({ width: window.innerWidth, height: window.innerHeight })');
+    // Get viewport size from the page
+    const result = await this.evaluate(`
+      ({ width: window.innerWidth, height: window.innerHeight });
+    `);
     return result;
   }
 
@@ -355,118 +280,23 @@ Error: ${errorMessage}`
     const timeout = 5 * 60 * 1000;
     const startTime = Date.now();
 
-    console.log('Waiting for generation to start (looking for stop button)...');
-
-    let isGenerating = false;
-    let checkCount = 0;
-    while (Date.now() - startTime < timeout) {
-      checkCount++;
-      let checkGenerating = `(() => {
-        const buttons = document.querySelectorAll('button');
-        for (const btn of buttons) {
-          const svg = btn.querySelector('svg');
-          if (!svg) continue;
-          // During generation, send button becomes stop button with a square icon
-          if (svg.innerHTML.indexOf('square') >= 0 || svg.innerHTML.indexOf('rect') >= 0) {
-            return true;
-          }
-          const text = (btn.textContent || '').toLowerCase();
-          if (text.includes('stop') || text.includes('停止') || text.includes('生成中')) {
-            return true;
-          }
-        }
-
-        const hasDisabledSend = Array.from(buttons).some(btn => {
-          return btn.disabled && btn.querySelector('svg');
-        });
-        if (hasDisabledSend) {
-          return true;
-        }
-
-        const bodyText = (document.body.textContent || '').toLowerCase();
-        if (bodyText.includes('generating') || bodyText.includes('正在生成')) {
-          return true;
-        }
-
-        return false;
-      })();`;
-      isGenerating = await this.evaluate(checkGenerating);
-      if (isGenerating) {
-        break;
-      }
-      if (checkCount % 5 === 0) {
-        console.log('Still waiting for generation start... checked', checkCount, 'times');
-      }
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-
-    if (!isGenerating) {
-      console.warn('No stop button found after sending, assuming generation already completed');
-      await new Promise(resolve => setTimeout(resolve, 3000));
-      return;
-    }
-
-    console.log('✅ Generation started, waiting for it to complete...');
-
-    let lastResponseLength = 0;
-    let stableCount = 0;
+    await new Promise(resolve => setTimeout(resolve, 2000));
 
     while (Date.now() - startTime < timeout) {
-      let checkGenerating = `(() => {
+      const isGenerating = await this.evaluate(`(() => {
         const buttons = document.querySelectorAll('button');
-        for (const btn of buttons) {
-          const svg = btn.querySelector('svg');
-          if (!svg) continue;
-          if (svg.innerHTML.indexOf('square') >= 0 || svg.innerHTML.indexOf('rect') >= 0) {
-            return true;
-          }
+        const hasStopButton = Array.from(buttons).some(btn => {
           const text = (btn.textContent || '').toLowerCase();
-          if (text.includes('stop') || text.includes('停止')) {
-            return true;
-          }
-        }
-
-        const hasDisabledSend = Array.from(buttons).some(btn => {
-          return btn.disabled && btn.querySelector('svg');
+          return text.includes('stop') || text.includes('停止') || text.includes('生成');
         });
-        if (hasDisabledSend) return true;
-
-        const bodyText = (document.body.textContent || '').toLowerCase();
-        return bodyText.includes('generating') || bodyText.includes('正在生成');
-      })();`;
-      isGenerating = await this.evaluate(checkGenerating);
-
-      let getLength = `(() => {
-        const aiMessages = Array.from(document.querySelectorAll('[data-role="assistant"], .assistant-message, .ai-message, .ds-message-assistant, [data-author="ai"]'));
-        if (aiMessages.length > 0) {
-          const last = aiMessages[aiMessages.length - 1];
-          return (last.textContent || '').length;
-        }
-        const markdowns = document.querySelectorAll('.ds-markdown, .markdown');
-        if (markdowns.length > 0) {
-          return (markdowns[markdowns.length - 1].textContent || '').length;
-        }
-        return 0;
-      })();`;
-      const currentLength = await this.evaluate(getLength);
+        if (hasStopButton) return true;
+        const generating = (document.body.textContent || '').toLowerCase();
+        return generating.includes('generating') || generating.includes('正在生成');
+      })();`);
 
       if (!isGenerating) {
-        if (currentLength === lastResponseLength && currentLength > 0) {
-          stableCount++;
-          if (stableCount >= 2) {
-            console.log('✅ Generation complete, response length:', currentLength);
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            return;
-          }
-        } else {
-          stableCount = 0;
-          lastResponseLength = currentLength;
-        }
-      } else {
-        stableCount = 0;
-        if (lastResponseLength === 0 && currentLength > 0) {
-          lastResponseLength = currentLength;
-        }
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        return;
       }
 
       await new Promise(resolve => setTimeout(resolve, 1000));
@@ -476,65 +306,31 @@ Error: ${errorMessage}`
   }
 
   private async extractLatestResponse(): Promise<string> {
-    let extractCode = `(() => {
-      const selectors = [
-        '[data-role="assistant"]',
-        '.assistant-message',
-        '.ai-message',
-        '.message-ai',
-        '[data-testid*="assistant"]',
-        '.ds-conversation-item[data-author="ai"]',
-        '.ds-message-assistant'
-      ];
-
-      for (const selector of selectors) {
-        const aiMessages = Array.from(document.querySelectorAll(selector));
-        if (aiMessages.length > 0) {
-          const lastAiMessage = aiMessages[aiMessages.length - 1];
-          const markdown = lastAiMessage.querySelector('.ds-markdown, .markdown, [class*="markdown"], .prose, .markdown-body');
-          if (markdown) {
-            const content = markdown.textContent || '';
-            if (content.trim().length > 0) return content;
-          }
-          const content = lastAiMessage.textContent || '';
-          if (content.trim().length > 0) return content;
-        }
+    const text = await this.evaluate(`(() => {
+      const aiMessages = Array.from(document.querySelectorAll('[data-role="assistant"], .assistant-message, .ai-message'));
+      if (aiMessages.length > 0) {
+        const lastAiMessage = aiMessages[aiMessages.length - 1];
+        const markdown = lastAiMessage.querySelector('.ds-markdown, .markdown, [class*="markdown"], .prose');
+        if (markdown) return markdown.textContent || '';
+        return lastAiMessage.textContent || '';
       }
 
       const allMarkdown = Array.from(document.querySelectorAll('.ds-markdown, .markdown, [class*="markdown"]'));
       if (allMarkdown.length > 0) {
         const last = allMarkdown[allMarkdown.length - 1];
-        const content = last.textContent || '';
-        if (content.trim().length > 0) return content;
+        return last.textContent || '';
       }
 
       const messages = Array.from(document.querySelectorAll('[class*="message"]'));
       for (let i = messages.length - 1; i >= 0; i--) {
-        const content = (messages[i].textContent || '').trim();
-        if (content.length > 10 && !content.includes('今天有什么可以帮到你') && !content.includes('发送消息')) {
-          return content;
-        }
-      }
-
-      const allElements = Array.from(document.querySelectorAll('*'));
-      let lastUserIndex = -1;
-      allElements.forEach((el, idx) => {
-        const text = el.textContent || '';
-        if (text.includes('用户') || el.matches('[data-role="user"]') || el.matches('.user-message')) {
-          lastUserIndex = idx;
-        }
-      });
-      if (lastUserIndex >= 0 && lastUserIndex < allElements.length - 1) {
-        const after = allElements.slice(lastUserIndex + 1);
-        for (const el of after) {
-          const content = (el.textContent || '').trim();
-          if (content.length > 10) return content;
+        const text = (messages[i].textContent || '').trim();
+        if (text && text.length > 0 && !text.includes('今天有什么可以帮到你')) {
+          return text;
         }
       }
 
       return '';
-    })();`;
-    const text = await this.evaluate(extractCode);
+    })();`);
 
     return (text || '').trim();
   }
@@ -548,7 +344,7 @@ Error: ${errorMessage}`
     });
     if (result.exceptionDetails) {
       const exception = result.exceptionDetails.exception;
-      throw new Error('JavaScript evaluation error: ' + exception.description);
+      throw new Error(`JavaScript evaluation error: ${exception.description}`);
     }
     return result.result.value as T;
   }
