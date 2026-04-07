@@ -85,7 +85,7 @@ export class DeepSeekClient {
     });
   }
 
-  async chat(message: string): Promise<{ text: string; messageCount: number }> {
+  async chat(message: string): Promise<{ text: string; reasoning_content?: string; messageCount: number }> {
     if (!this.client) throw new Error('Not connected');
 
     if (this.messageCount >= this.config.maxMessagesPerChat) {
@@ -259,11 +259,12 @@ export class DeepSeekClient {
     await this.waitForCompletion();
 
     // Extract the response
-    const responseText = await this.extractLatestResponse();
+    const { text: responseText, reasoning_content: reasoningContent } = await this.extractLatestResponse();
     this.messageCount++;
 
     return {
       text: responseText,
+      reasoning_content: reasoningContent,
       messageCount: this.messageCount,
     };
   }
@@ -305,34 +306,77 @@ export class DeepSeekClient {
     throw new Error('Timeout waiting for response generation to complete');
   }
 
-  private async extractLatestResponse(): Promise<string> {
-    const text = await this.evaluate(`(() => {
+  private async extractLatestResponse(): Promise<{ text: string; reasoning_content?: string }> {
+    const result = await this.evaluate<{ text: string; reasoning_content?: string }>(`(() => {
+      const extractText = (el) => {
+        if (!el) return '';
+        // Clone the node to manipulate without affecting DOM
+        const clone = el.cloneNode(true);
+        // Remove reasoning/thinking parts if any
+        const reasoningBlocks = clone.querySelectorAll('.ds-markdown--reasoning, [class*="reasoning"], details, summary');
+        reasoningBlocks.forEach(node => node.remove());
+        return clone.textContent || '';
+      };
+
+      const extractReasoning = (el) => {
+        if (!el) return undefined;
+        // DeepSeek typically puts thinking process in a specific block or details tag
+        const reasoningBlocks = el.querySelectorAll('.ds-markdown--reasoning, [class*="reasoning"], .ds-markdown-reasoning');
+        if (reasoningBlocks.length > 0) {
+          return Array.from(reasoningBlocks).map(node => node.textContent).join('\\n').trim();
+        }
+        
+        // Sometimes it's in a details tag
+        const details = el.querySelector('details');
+        if (details) {
+          return details.textContent.trim();
+        }
+        
+        // DeepSeek specific DOM class structure often uses specific classes for the reasoning text
+        const reasoningText = el.querySelector('.ds-markdown.ds-markdown--reasoning, div:not([class]) > div > .ds-markdown');
+        if (reasoningText && reasoningText.textContent !== extractText(el)) {
+           return reasoningText.textContent.trim();
+        }
+        
+        return undefined;
+      };
+
       const aiMessages = Array.from(document.querySelectorAll('[data-role="assistant"], .assistant-message, .ai-message'));
       if (aiMessages.length > 0) {
         const lastAiMessage = aiMessages[aiMessages.length - 1];
         const markdown = lastAiMessage.querySelector('.ds-markdown, .markdown, [class*="markdown"], .prose');
-        if (markdown) return markdown.textContent || '';
-        return lastAiMessage.textContent || '';
+        const container = markdown || lastAiMessage;
+        
+        return {
+          text: extractText(container),
+          reasoning_content: extractReasoning(lastAiMessage)
+        };
       }
 
       const allMarkdown = Array.from(document.querySelectorAll('.ds-markdown, .markdown, [class*="markdown"]'));
       if (allMarkdown.length > 0) {
         const last = allMarkdown[allMarkdown.length - 1];
-        return last.textContent || '';
+        return {
+          text: extractText(last),
+          reasoning_content: extractReasoning(last.parentElement)
+        };
       }
 
       const messages = Array.from(document.querySelectorAll('[class*="message"]'));
       for (let i = messages.length - 1; i >= 0; i--) {
         const text = (messages[i].textContent || '').trim();
         if (text && text.length > 0 && !text.includes('今天有什么可以帮到你')) {
-          return text;
+          return { text: text };
         }
       }
 
-      return '';
+      return { text: '' };
     })();`);
 
-    return (text || '').trim();
+    return {
+      text: (result.text || '').trim(),
+      reasoning_content: result.reasoning_content ? result.reasoning_content.trim() : undefined
+    };
   }
 
   private async evaluate<T>(expression: string): Promise<T> {

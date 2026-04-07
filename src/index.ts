@@ -60,6 +60,7 @@ app.post('/v1/chat', async (c) => {
     return c.json({
       success: true,
       text: result.text,
+      reasoning_content: result.reasoning_content,
       messageCount: result.messageCount,
     } satisfies ChatResponse);
   } catch (error) {
@@ -100,17 +101,46 @@ app.post('/v1/chat/completions', async (c) => {
     const result = await client.chat(message);
 
     // Return in OpenAI-compatible format
+    const isAnthropicFormat = body.model?.toLowerCase().includes('claude') || body.anthropic_version;
+    
+    if (isAnthropicFormat) {
+      // Return in Anthropic Messages API format
+      return c.json({
+        id: `msg_${Date.now()}`,
+        type: "message",
+        role: "assistant",
+        content: [
+          ...(result.reasoning_content ? [{
+            type: "text",
+            text: `[Thinking Process]\n${result.reasoning_content}\n\n`
+          }] : []),
+          {
+            type: "text",
+            text: result.text
+          }
+        ],
+        model: body.model || "deepseek-web",
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: {
+          input_tokens: 0,
+          output_tokens: 0
+        }
+      });
+    }
+
     return c.json({
       id: `baipiao-${Date.now()}`,
       object: 'chat.completion',
       created: Math.floor(Date.now() / 1000),
-      model: 'deepseek-web',
+      model: body.model || 'deepseek-web',
       choices: [
         {
           index: 0,
           message: {
             role: 'assistant',
             content: result.text,
+            ...(result.reasoning_content ? { reasoning_content: result.reasoning_content } : {})
           },
           finish_reason: 'stop',
         },

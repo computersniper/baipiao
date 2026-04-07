@@ -13,6 +13,7 @@ export interface ChatRequest {
 export interface ChatResponse {
   success: boolean;
   text?: string;
+  reasoning_content?: string;
   error?: string;
   messageCount: number;
 }
